@@ -51,6 +51,7 @@ variable "qkbench_enabled" {
 
 # ==============================================================================
 # 4. DNS RECORDS (GITHUB PAGES & EXTERNAL)
+# NEW (SUB)DOMAIN? Ask the user: geoblocked or open? See the geoblock list in the WAF section (homelab_waf).
 # Each block represents a single DNS record in your Cloudflare dashboard.
 # `proxied = true` means Cloudflare hides the target IP and provides DDoS protection/SSL (Orange Cloud).
 # ==============================================================================
@@ -136,14 +137,6 @@ resource "cloudflare_record" "requests" {
   proxied = true
 }
 
-resource "cloudflare_record" "notes" {
-  zone_id = var.cloudflare_zone_id
-  name    = "notes"
-  content = "bbb60cf6-7447-4711-bd02-d64e16760e7f.cfargotunnel.com"
-  type    = "CNAME"
-  proxied = true
-}
-
 resource "cloudflare_record" "drive" {
   zone_id = var.cloudflare_zone_id
   name    = "drive"
@@ -191,11 +184,6 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "homelab_config" {
       hostname = "requests.peithonking.com"
       service  = "http://seerr:5055"
     }
-    # If someone asks for Silverbullet (notes), send them to the local server IP on port 3000
-    ingress_rule {
-      hostname = "notes.peithonking.com"
-      service  = "http://silverbullet:3000"
-    }
     # Nextcloud Office: Collabora lives under the same hostname on its own paths
     # (editor assets, discovery/capabilities, and the /cool websocket).
     ingress_rule {
@@ -240,17 +228,6 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "homelab_config" {
 # These rules explicitly tell Cloudflare NOT to cache traffic for these two subdomains.
 # ==============================================================================
 
-resource "cloudflare_page_rule" "bypass_cache_notes" {
-  zone_id  = var.cloudflare_zone_id
-  target   = "notes.peithonking.com/*" # Matches any URL ending after notes.peithonking.com/
-  status   = "active"                  # Turns the rule ON
-  priority = 1                         # Executes this rule before others
-
-  actions {
-    cache_level = "bypass"             # Do not cache anything, send all requests directly to the Pi
-  }
-}
-
 resource "cloudflare_page_rule" "bypass_cache_jellyfin" {
   zone_id  = var.cloudflare_zone_id
   target   = "club.peithonking.com/*"
@@ -286,8 +263,10 @@ resource "cloudflare_ruleset" "homelab_waf" {
 
   rules {
     action      = "block"
-    # cdn is exempt: mail proxies / recipients anywhere must get the icons, a block page would show a broken image.
-    expression  = "(not ip.geoip.country in {\"AT\" \"IN\" \"US\"} and http.host ne \"qkbench.peithonking.com\" and http.host ne \"cdn.peithonking.com\")"
+    # GEOBLOCK = blocklist: only the hosts named below are blocked outside AT, IN, US. Everything else is open worldwide.
+    # WHEN ADDING ANY NEW (SUB)DOMAIN (person or AI agent): ask the user whether it should be geoblocked or kept open.
+    # If geoblocked, add its full hostname to this list. No wildcards: every protected host is named explicitly.
+    expression  = "(not ip.geoip.country in {\"AT\" \"IN\" \"US\"} and http.host in {\"club.peithonking.com\" \"requests.peithonking.com\" \"drive.peithonking.com\" \"docs.peithonking.com\"})"
     description = "Block traffic outside AT, IN, US"
     enabled     = true
   }
@@ -301,8 +280,8 @@ resource "cloudflare_ruleset" "homelab_waf" {
 
   rules {
     action      = "managed_challenge"
-    expression  = "(http.host eq \"requests.peithonking.com\") or (http.host eq \"notes.peithonking.com\")"
-    description = "Turnstile Captcha for Seerr and Notes"
+    expression  = "(http.host eq \"requests.peithonking.com\")"
+    description = "Turnstile Captcha for Seerr"
     enabled     = true
   }
 }
